@@ -51,7 +51,7 @@ func newRequest(ctx *gin.Context, method string, url *url.URL) http.Request {
 // ---------------- Args --------------------
 
 type SourceArgs interface {
-	ToQuery(q string, event string) string
+	ToQuery(event string) string
 }
 
 type CollExtArgs struct {
@@ -69,8 +69,7 @@ type CollExtArgs struct {
 	MinItems        int    `json:"minItems"`
 }
 
-func (a CollExtArgs) ToQuery(q string, event string) string {
-	a.Q = q
+func (a CollExtArgs) ToQuery(event string) string {
 	a.Event = event
 
 	params := url.Values{}
@@ -122,8 +121,7 @@ type ConcArgs struct {
 	ShowTextProps string `json:"showTextProps"`
 }
 
-func (a ConcArgs) ToQuery(q string, event string) string {
-	a.Q = q
+func (a ConcArgs) ToQuery(event string) string {
 	params := url.Values{}
 	if a.Q != "" {
 		params.Set("q", a.Q)
@@ -186,7 +184,7 @@ func (mcsa *MultiCollocSourceArgs) UnmarshalJSON(data []byte) error {
 
 // ---------------- Collocation -------------
 
-func (mp *MQueryProxy) createCollocExtURL(args MultiCollocSourceArgs, q string, event string) (*url.URL, error) {
+func (mp *MQueryProxy) createCollocExtURL(args MultiCollocSourceArgs, event string) (*url.URL, error) {
 	rawUrl2, err := url.JoinPath(mp.Proxy.BackendURL.String(), mp.EnvironConf().ServicePath, "collocations-extended", args.CorpusID)
 	if err != nil {
 		return &url.URL{}, fmt.Errorf("failed to create streamed collocation URL: %w", err)
@@ -195,12 +193,12 @@ func (mp *MQueryProxy) createCollocExtURL(args MultiCollocSourceArgs, q string, 
 	if err != nil {
 		return &url.URL{}, fmt.Errorf("failed to create streamed collocation URL: %w", err)
 	}
-	url2.RawQuery = args.Args.ToQuery(q, event)
+	url2.RawQuery = args.Args.ToQuery(event)
 	return url2, nil
 }
 
-func (mp *MQueryProxy) tryCollSource(ctx *gin.Context, reqProps guard.ReqEvaluation, q string, arg MultiCollocSourceArgs, event string) (found bool, statusCode int, err error) {
-	collocExtURL, err := mp.createCollocExtURL(arg, q, event)
+func (mp *MQueryProxy) tryCollSource(ctx *gin.Context, reqProps guard.ReqEvaluation, arg MultiCollocSourceArgs, event string) (found bool, statusCode int, err error) {
+	collocExtURL, err := mp.createCollocExtURL(arg, event)
 	if err != nil {
 		return false, http.StatusInternalServerError, err
 	}
@@ -244,7 +242,7 @@ func (mp *MQueryProxy) tryCollSource(ctx *gin.Context, reqProps guard.ReqEvaluat
 
 // ---------------- Concordance -------------
 
-func (mp *MQueryProxy) createConcURL(args MultiCollocSourceArgs, q string) (*url.URL, error) {
+func (mp *MQueryProxy) createConcURL(args MultiCollocSourceArgs) (*url.URL, error) {
 	rawUrl2, err := url.JoinPath(mp.Proxy.BackendURL.String(), mp.EnvironConf().ServicePath, "concordance", args.CorpusID)
 	if err != nil {
 		return &url.URL{}, fmt.Errorf("failed to create concordance URL: %w", err)
@@ -253,12 +251,12 @@ func (mp *MQueryProxy) createConcURL(args MultiCollocSourceArgs, q string) (*url
 	if err != nil {
 		return &url.URL{}, fmt.Errorf("failed to create concordance URL: %w", err)
 	}
-	url2.RawQuery = args.Args.ToQuery(q, "")
+	url2.RawQuery = args.Args.ToQuery("")
 	return url2, nil
 }
 
-func (mp *MQueryProxy) tryConcSource(ctx *gin.Context, reqProps guard.ReqEvaluation, q string, arg MultiCollocSourceArgs, event string) (found bool, statusCode int, err error) {
-	concURL, err := mp.createConcURL(arg, q)
+func (mp *MQueryProxy) tryConcSource(ctx *gin.Context, reqProps guard.ReqEvaluation, arg MultiCollocSourceArgs, event string) (found bool, statusCode int, err error) {
+	concURL, err := mp.createConcURL(arg)
 	if err != nil {
 		return false, http.StatusInternalServerError, err
 	}
@@ -344,12 +342,6 @@ func (mp *MQueryProxy) MultiCollocExtended(ctx *gin.Context) {
 	rt0 := time.Now().In(mp.GlobalCtx().TimezoneLocation)
 
 	event := ctx.Query("event")
-	query := ctx.Query("q")
-	if query == "" {
-		uniresp.RespondWithErrorJSON(
-			ctx, fmt.Errorf("missing required query parameter: q"), http.StatusBadRequest)
-		return
-	}
 
 	var args []MultiCollocSourceArgs
 	if err := ctx.BindJSON(&args); err != nil {
@@ -370,9 +362,9 @@ func (mp *MQueryProxy) MultiCollocExtended(ctx *gin.Context) {
 
 		switch arg.Action {
 		case "coll":
-			hasData, sc, err = mp.tryCollSource(ctx, reqProps, query, arg, event)
+			hasData, sc, err = mp.tryCollSource(ctx, reqProps, arg, event)
 		case "conc":
-			hasData, sc, err = mp.tryConcSource(ctx, reqProps, query, arg, event)
+			hasData, sc, err = mp.tryConcSource(ctx, reqProps, arg, event)
 		default:
 			continue
 		}

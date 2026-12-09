@@ -39,7 +39,7 @@ import (
 
 // hexBackendSuspended switches the service from proxying to the real
 // Hex backend to serving the fake data below.
-const hexBackendSuspended = true
+const hexBackendSuspended = false
 
 const hexOfflineMsg = "Due to a PHP vulnerability, the Hex API is temporarily offline. " +
 	"Only a few demo words are available."

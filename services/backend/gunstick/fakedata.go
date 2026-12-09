@@ -39,7 +39,7 @@ import (
 
 // gunstickBackendSuspended switches the service from proxying to the real
 // Gunstick backend to serving the fake data below.
-const gunstickBackendSuspended = true
+const gunstickBackendSuspended = false
 
 const gunstickOfflineMsg = "Due to a PHP vulnerability, the Gunstick API is temporarily offline. " +
 	"Only a few demo words are available."

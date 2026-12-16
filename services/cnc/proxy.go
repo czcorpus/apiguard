@@ -253,7 +253,7 @@ func (kp *Proxy) AnyPath(ctx *gin.Context) {
 		proxy.WriteError(
 			ctx,
 			fmt.Errorf("failed to proxy request: %s", serviceResp.Error()),
-			http.StatusInternalServerError,
+			proxy.ErrorStatus(serviceResp.Error()),
 		)
 		return
 	}

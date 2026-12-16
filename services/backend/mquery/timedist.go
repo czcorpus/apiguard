@@ -28,6 +28,7 @@ import (
 
 	"github.com/czcorpus/apiguard/common"
 	"github.com/czcorpus/apiguard/guard"
+	"github.com/czcorpus/apiguard/proxy"
 	"github.com/czcorpus/apiguard/reporting"
 
 	"github.com/bytedance/sonic"
@@ -263,7 +264,7 @@ func (mp *MQueryProxy) TimeDistAltWord(ctx *gin.Context) {
 	q, err := mp.mostFreqLemmaQuery(ctx.Request, reqProps, corpusID, ctx.Query("q"))
 	if err != nil {
 		uniresp.RespondWithErrorJSON(
-			ctx, fmt.Errorf("failed to process: %w", err), http.StatusInternalServerError)
+			ctx, fmt.Errorf("failed to process: %w", err), proxy.ErrorStatus(err))
 		return
 	}
 

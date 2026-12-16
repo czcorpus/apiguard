@@ -18,8 +18,11 @@
 package proxy
 
 import (
+	"context"
+	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/url"
 	"time"
@@ -86,6 +89,43 @@ func (proxy *CoreProxy) transformRedirect(headers http.Header) error {
 	return nil
 }
 
+// BackendError represents a failure to communicate with a backend
+// (e.g. the backend is down or it does not respond in time). It carries
+// a proper HTTP status for a gateway (502 or 504).
+type BackendError struct {
+	Err    error
+	Status int
+}
+
+func (e *BackendError) Error() string {
+	return e.Err.Error()
+}
+
+func (e *BackendError) Unwrap() error {
+	return e.Err
+}
+
+// NewBackendError wraps an error of a failed backend request (i.e. no HTTP
+// response obtained) and sets a proper HTTP status for it.
+func NewBackendError(err error) *BackendError {
+	var netErr net.Error
+	if errors.Is(err, context.DeadlineExceeded) || (errors.As(err, &netErr) && netErr.Timeout()) {
+		return &BackendError{Err: err, Status: http.StatusGatewayTimeout}
+	}
+	return &BackendError{Err: err, Status: http.StatusBadGateway}
+}
+
+// ErrorStatus provides a proper HTTP status for an error returned while
+// proxying a request. For errors caused by an unavailable backend,
+// it returns 502 (or 504 for timeouts), for any other error 500.
+func ErrorStatus(err error) int {
+	var bErr *BackendError
+	if errors.As(err, &bErr) {
+		return bErr.Status
+	}
+	return http.StatusInternalServerError
+}
+
 func (proxy *CoreProxy) Request(
 	urlPath string,
 	args url.Values,
@@ -108,11 +148,12 @@ func (proxy *CoreProxy) Request(
 	req.Header = headers
 	resp, err := proxy.client.Do(req)
 	if err != nil {
+		bErr := NewBackendError(err)
 		return &BackendProxiedResponse{
 			BodyReader: EmptyReadCloser{},
 			Headers:    http.Header{},
-			StatusCode: http.StatusInternalServerError,
-			Err:        err,
+			StatusCode: bErr.Status,
+			Err:        bErr,
 		}
 	}
 	log.Debug().
@@ -153,11 +194,12 @@ func (proxy *CoreProxy) RequestStream(
 	req.Header = headers
 	resp, err := proxy.client.Do(req)
 	if err != nil {
+		bErr := NewBackendError(err)
 		return &BackendProxiedStreamResponse{
 			BodyReader: EmptyReadCloser{},
 			Headers:    http.Header{},
-			StatusCode: http.StatusInternalServerError,
-			Err:        err,
+			StatusCode: bErr.Status,
+			Err:        bErr,
 		}
 	}
 	log.Debug().

@@ -325,7 +325,7 @@ func (tp *TreqProxy) WithExamples(ctx *gin.Context) {
 		http.Error(
 			ctx.Writer,
 			fmt.Sprintf("failed to proxy request: %s", resp.Error()),
-			http.StatusInternalServerError,
+			proxy.ErrorStatus(resp.Error()),
 		)
 		return
 	}

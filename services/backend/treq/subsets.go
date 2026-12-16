@@ -28,6 +28,7 @@ import (
 	"time"
 
 	"github.com/czcorpus/apiguard/common"
+	"github.com/czcorpus/apiguard/interop"
 	"github.com/czcorpus/apiguard/proxy"
 	"github.com/czcorpus/apiguard/reporting"
 
@@ -153,8 +154,21 @@ func (tp *TreqProxy) Subsets(ctx *gin.Context) {
 	}
 
 	incrementalAns := make(map[string]treqResp)
+	// mapLock guards both incrementalAns and writing to ctx.Writer
+	// (which is not safe for concurrent use)
 	var mapLock sync.Mutex
 	var wg sync.WaitGroup
+	sseEvent := fmt.Sprintf("DataTile-%s.%d", ctx.Query("tileId"), 0)
+
+	// Other subsets may have already written their data, so we cannot
+	// rely on the HTTP status and errors must be written as stream events.
+	respondErr := func(msg string, status int) {
+		mapLock.Lock()
+		defer mapLock.Unlock()
+		if err := interop.WriteStreamingError(ctx.Writer, sseEvent, msg, status); err != nil {
+			log.Error().Err(err).Msg("failed to write EventSource error")
+		}
+	}
 
 	for subsetID, args := range allSubsetsArgs {
 		wg.Add(1)
@@ -180,10 +194,9 @@ func (tp *TreqProxy) Subsets(ctx *gin.Context) {
 			)
 			if serviceResp.Error() != nil {
 				log.Error().Err(serviceResp.Error()).Msgf("failed to proxy request %s", ctx.Request.URL.Path)
-				http.Error(
-					ctx.Writer,
+				respondErr(
 					fmt.Sprintf("failed to proxy request: %s", serviceResp.Error()),
-					http.StatusInternalServerError,
+					proxy.ErrorStatus(serviceResp.Error()),
 				)
 				return
 			}
@@ -191,33 +204,38 @@ func (tp *TreqProxy) Subsets(ctx *gin.Context) {
 			defer serviceResp.GetBodyReader().Close()
 			respBody, err := io.ReadAll(serviceResp.GetBodyReader())
 			if err != nil {
-				// not much we can do here
 				log.Error().Err(err).Msg("failed to prepare EventSource data")
+				respondErr(
+					fmt.Sprintf("failed to read treq response: %s", err),
+					http.StatusInternalServerError,
+				)
 				return
 			}
 
 			var treqResp treqResp
 			if err := json.Unmarshal(respBody, &treqResp); err != nil {
-				// not much we can do here
 				log.Error().Err(err).Msg("failed to prepare EventSource data")
+				respondErr(
+					fmt.Sprintf("failed to process treq response: %s", err),
+					http.StatusInternalServerError,
+				)
 				return
 			}
 
 			mapLock.Lock()
+			defer mapLock.Unlock()
 			incrementalAns[subsetID] = treqResp
 			ans := subsetTreqResp{
 				Subsets: incrementalAns,
 			}
 			rawAns, err := json.Marshal(ans)
-			mapLock.Unlock()
 			if err != nil {
 				log.Error().Err(err).Msg("failed to prepare EventSource data")
 				return
 			}
 
 			_, err = ctx.Writer.WriteString(
-				fmt.Sprintf(
-					"event: DataTile-%s.%d\ndata: %s\n\n", ctx.Query("tileId"), 0, rawAns),
+				fmt.Sprintf("event: %s\ndata: %s\n\n", sseEvent, rawAns),
 			)
 			if err != nil {
 				// not much we can do here

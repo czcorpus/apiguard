@@ -171,13 +171,27 @@ func (mp *MQueryProxy) MergeFreqs(ctx *gin.Context) {
 		if mp.EnvironConf().IsStreamingMode {
 			sseEvent = fmt.Sprintf(" DataTile-%d.%d", tileID, queryIdx)
 		}
+		// In the streaming mode, we have already started writing the response
+		// so the HTTP status cannot be changed and errors must be written
+		// as stream events.
+		respondErr := func(msg string, status int) {
+			if !mp.EnvironConf().IsStreamingMode {
+				http.Error(ctx.Writer, msg, status)
+				return
+			}
+			if err := interop.WriteStreamingError(
+				ctx.Writer, fmt.Sprintf("DataTile-%d.%d", tileID, queryIdx), msg, status,
+			); err != nil {
+				log.Error().Err(err).Msg("failed to write EventSource error")
+			}
+		}
 
 		for _, u := range args.URLs {
 			req := *ctx.Request
 			parsedURL, err := url.Parse(u)
 			if err != nil {
 				log.Error().Err(err).Msgf("failed to parse URL: %s", u)
-				http.Error(ctx.Writer, "Invalid URL", http.StatusBadRequest)
+				respondErr("Invalid URL", http.StatusBadRequest)
 				return
 			}
 			req.URL = parsedURL
@@ -186,26 +200,24 @@ func (mp *MQueryProxy) MergeFreqs(ctx *gin.Context) {
 
 			if resp.Error() != nil {
 				log.Error().Err(resp.Error()).Msgf("failed to to get partial freqs %s", ctx.Request.URL.Path)
-				http.Error(
-					ctx.Writer,
+				respondErr(
 					fmt.Sprintf("failed to get partial freqs: %s", resp.Error()),
-					http.StatusInternalServerError,
+					proxy.ErrorStatus(resp.Error()),
 				)
 				return
 			}
 
 			body, err := resp.ExportResponse()
 			if err != nil {
-				http.Error(
-					ctx.Writer,
+				respondErr(
 					fmt.Sprintf("failed to get partial freqs: %s", err),
 					http.StatusInternalServerError,
 				)
+				return
 			}
 			var freqPart partialFreqResponse
 			if err := sonic.Unmarshal(body, &freqPart); err != nil {
-				http.Error(
-					ctx.Writer,
+				respondErr(
 					fmt.Sprintf("failed to get partial freqs: %s", err),
 					http.StatusInternalServerError,
 				)

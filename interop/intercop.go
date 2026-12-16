@@ -19,8 +19,10 @@
 package interop
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"strconv"
 )
@@ -58,4 +60,26 @@ func QueryIdxFromReq(req *http.Request) (int, error) {
 		return -1, fmt.Errorf("invalid query idx in HTTP header: %w", err)
 	}
 	return ans, nil
+}
+
+type streamingError struct {
+	Error string `json:"error"`
+	Code  int    `json:"code"`
+}
+
+// WriteStreamingError writes an error as an EventSource event in the format
+// WaG expects ({"error": ..., "code": ...}). It is intended for handlers which
+// have already started writing their EventSource response and thus cannot
+// change the response status anymore (i.e. http.Error cannot be used there).
+// The `event` argument is the full event name (e.g. "DataTile-3.0").
+func WriteStreamingError(w io.Writer, event string, msg string, status int) error {
+	data, err := json.Marshal(streamingError{Error: msg, Code: status})
+	if err != nil {
+		return fmt.Errorf("failed to write streaming error: %w", err)
+	}
+	_, err = fmt.Fprintf(w, "event: %s\ndata: %s\n\n", event, data)
+	if err != nil {
+		return fmt.Errorf("failed to write streaming error: %w", err)
+	}
+	return nil
 }

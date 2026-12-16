@@ -263,7 +263,7 @@ func (tp *TreqProxy) AnyPath(ctx *gin.Context) {
 		http.Error(
 			ctx.Writer,
 			fmt.Sprintf("failed to proxy request: %s", serviceResp.Error()),
-			http.StatusInternalServerError,
+			proxy.ErrorStatus(serviceResp.Error()),
 		)
 		return
 	}

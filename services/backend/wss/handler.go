@@ -31,6 +31,7 @@ import (
 	"github.com/czcorpus/apiguard/common"
 	"github.com/czcorpus/apiguard/globctx"
 	"github.com/czcorpus/apiguard/guard"
+	"github.com/czcorpus/apiguard/interop"
 	"github.com/czcorpus/apiguard/proxy"
 	"github.com/czcorpus/apiguard/proxy/cache"
 	"github.com/czcorpus/apiguard/reporting"
@@ -172,6 +173,20 @@ func (wssProxy *WSServerProxy) CollocationsTT(ctx *gin.Context) {
 		if wssProxy.EnvironConf().IsStreamingMode {
 			sseEvent = fmt.Sprintf(" DataTile-%d.%d", args.TileID, 0)
 		}
+		// In the streaming mode, we have already started writing the response
+		// so the HTTP status cannot be changed and errors must be written
+		// as stream events.
+		respondErr := func(msg string, status int) {
+			if !wssProxy.EnvironConf().IsStreamingMode {
+				http.Error(ctx.Writer, msg, status)
+				return
+			}
+			if err := interop.WriteStreamingError(
+				ctx.Writer, fmt.Sprintf("DataTile-%d.%d", args.TileID, 0), msg, status,
+			); err != nil {
+				log.Error().Err(err).Msg("failed to write EventSource error")
+			}
+		}
 
 		for _, textType := range args.TextTypes {
 			req := *ctx.Request
@@ -195,27 +210,25 @@ func (wssProxy *WSServerProxy) CollocationsTT(ctx *gin.Context) {
 
 			if resp.Error() != nil {
 				log.Error().Err(resp.Error()).Msgf("failed to to get partial tt-colls %s", reqURL.String())
-				http.Error(
-					ctx.Writer,
+				respondErr(
 					fmt.Sprintf("failed to get partial tt-colls: %s", resp.Error()),
-					http.StatusInternalServerError,
+					proxy.ErrorStatus(resp.Error()),
 				)
 				return
 			}
 
 			body, err := resp.ExportResponse()
 			if err != nil {
-				http.Error(
-					ctx.Writer,
+				respondErr(
 					fmt.Sprintf("failed to get partial tt-colls: %s", err),
 					http.StatusInternalServerError,
 				)
+				return
 			}
 			var ttCollPart collResponse
 			if err := sonic.Unmarshal(body, &ttCollPart); err != nil {
-				http.Error(
-					ctx.Writer,
-					fmt.Sprintf("failed to get partial freqs: %s", err),
+				respondErr(
+					fmt.Sprintf("failed to get partial tt-colls: %s", err),
 					http.StatusInternalServerError,
 				)
 				return

@@ -31,7 +31,6 @@ import (
 	"github.com/czcorpus/apiguard/wagstream/tileconf"
 	loader "github.com/czcorpus/apiguard/wagstream/tileconf"
 
-	"github.com/bytedance/sonic"
 	"github.com/czcorpus/cnc-gokit/uniresp"
 	"github.com/gin-gonic/gin"
 	"github.com/rs/zerolog/log"
@@ -53,18 +52,37 @@ type wagConfLoader interface {
 	GetConf(id string) ([]byte, error)
 }
 
-func (actions *Actions) writeStreamingError(ctx *gin.Context, tileID, queryIdx int, err error) {
-	messageJSON, err2 := sonic.Marshal(streamingError{err.Error()})
-	if err2 != nil { // this is a bit extreme situation - but we still have to keep the stream
-		log.Error().Err(err2).Msg("failed to marshal streaming error")
-		messageJSON = []byte(`{"error": "failed to marshal streaming error"}`)
-	}
+func (actions *Actions) writeStreamingError(ctx *gin.Context, tileID, queryIdx int, sErr streamingError) {
 	// We use status 200 here deliberately as we don't want to trigger
 	// the error handler.
 	ctx.String(
 		http.StatusOK,
-		fmt.Sprintf("event: DataTile-%d.%d\ndata: %s\n\n", tileID, queryIdx, messageJSON),
+		fmt.Sprintf("event: DataTile-%d.%d\ndata: %s\n\n", tileID, queryIdx, sErr.toJSON()),
 	)
+}
+
+func (actions *Actions) setStreamHeaders(ctx *gin.Context) {
+	ctx.Writer.Header().Set("Cache-Control", "no-cache")
+	ctx.Writer.Header().Set("Connection", "keep-alive")
+	ctx.Writer.Header().Set("Content-Type", "text/event-stream")
+	ctx.Writer.Header().Set("Transfer-Encoding", "chunked")
+	// The following one is super-important; otherwise Nginx's buffering
+	// may interfere with how individual events are sent and the output
+	// may pause in the middle of already available event data.
+	ctx.Writer.Header().Set("X-Accel-Buffering", "no")
+}
+
+// writeStreamFailure reports an error of the whole stream and closes it.
+// We deliberately respond with a regular event stream (and status 200) as
+// EventSource clients are not able to read a response body of a failed
+// request.
+func (actions *Actions) writeStreamFailure(ctx *gin.Context, sErr streamingError) {
+	actions.setStreamHeaders(ctx)
+	ctx.String(
+		http.StatusOK,
+		fmt.Sprintf("event: %s\ndata: %s\n\nevent: close\ndata: \n\n", streamErrorEvent, sErr.toJSON()),
+	)
+	ctx.Writer.Flush()
 }
 
 func (actions *Actions) CreateStream(ctx *gin.Context) {
@@ -98,19 +116,17 @@ func (actions *Actions) StartStream(ctx *gin.Context) {
 	streamID := ctx.Param("id")
 	args := actions.streams.Get(streamID)
 	if args == nil {
-		uniresp.RespondWithErrorJSON(
-			ctx, fmt.Errorf("stream %s not found", streamID), http.StatusNotFound)
+		actions.writeStreamFailure(
+			ctx,
+			streamingError{
+				Error: fmt.Sprintf("stream %s not found", streamID),
+				Code:  http.StatusNotFound,
+			},
+		)
 		return
 	}
 
-	ctx.Writer.Header().Set("Cache-Control", "no-cache")
-	ctx.Writer.Header().Set("Connection", "keep-alive")
-	ctx.Writer.Header().Set("Content-Type", "text/event-stream")
-	ctx.Writer.Header().Set("Transfer-Encoding", "chunked")
-	// The following one is super-important; otherwise Nginx's buffering
-	// may interfere with how individual events are sent and the output
-	// may pause in the middle of already available event data.
-	ctx.Writer.Header().Set("X-Accel-Buffering", "no")
+	actions.setStreamHeaders(ctx)
 
 	responseCh := make(chan any, len(args.Requests)*2)
 	var wg sync.WaitGroup
@@ -190,7 +206,18 @@ func (actions *Actions) StartStream(ctx *gin.Context) {
 				req.Header.Add(interop.QueryIdxHeader, strconv.Itoa(tiles[0].QueryIdx))
 				actions.apiRoutes.ServeHTTP(apiWriter, req)
 				var data []byte
-				if rd.Base64EncodeResult {
+				if isErrorStatus(apiWriter.StatusCode()) {
+					// errors are always passed as JSON (no matter what
+					// the original format or required encoding is)
+					sErr := normalizeErrorResponse(apiWriter.StatusCode(), apiWriter.GetRawBytes())
+					log.Error().
+						Str("url", rd.URL).
+						Int("status", sErr.Code).
+						Str("error", sErr.Error).
+						Msg("streaming backend error")
+					data = sErr.toJSON()
+
+				} else if rd.Base64EncodeResult {
 					data = apiWriter.GetAsBase64()
 
 				} else {
@@ -214,6 +241,10 @@ func (actions *Actions) StartStream(ctx *gin.Context) {
 		ticker.Stop()
 		close(responseCh)
 	}()
+
+	// we report at most one error per tile and query as an error response
+	// of an EventSource-producing service may come in multiple chunks
+	failedESTiles := make(map[reqIdent]bool)
 
 	for {
 		select {
@@ -245,19 +276,33 @@ func (actions *Actions) StartStream(ctx *gin.Context) {
 					ctx.Writer.WriteHeader(http.StatusOK)
 					_, err := ctx.Writer.Write(tResponse.Data)
 					if err != nil {
-						actions.writeStreamingError(ctx, tResponse.TileID, tResponse.QueryIdx, err)
+						actions.writeStreamingError(
+							ctx,
+							tResponse.TileID,
+							tResponse.QueryIdx,
+							streamingError{Error: err.Error(), Code: http.StatusInternalServerError},
+						)
 						ctx.Writer.Flush()
 						return
 					}
 
 				} else {
-					err := fmt.Errorf("received error response from backend (status: %d)", tResponse.Status)
-					log.Error().Err(err).Bytes("data", tResponse.Data).Msg("streaming error")
+					tileIdent := reqIdent{TileID: tResponse.TileID, QueryIdx: tResponse.QueryIdx}
+					if failedESTiles[tileIdent] {
+						continue
+					}
+					failedESTiles[tileIdent] = true
+					sErr := normalizeErrorResponse(tResponse.Status, tResponse.Data)
+					log.Error().
+						Int("tileId", tResponse.TileID).
+						Int("status", sErr.Code).
+						Str("error", sErr.Error).
+						Msg("streaming backend error")
 					actions.writeStreamingError(
 						ctx,
 						tResponse.TileID,
 						tResponse.QueryIdx,
-						err,
+						sErr,
 					)
 					ctx.Writer.Flush()
 				}

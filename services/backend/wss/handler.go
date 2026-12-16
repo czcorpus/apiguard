@@ -209,7 +209,7 @@ func (wssProxy *WSServerProxy) CollocationsTT(ctx *gin.Context) {
 			resp := wssProxy.HandleRequest(&req, reqProps, false)
 
 			if resp.Error() != nil {
-				log.Error().Err(resp.Error()).Msgf("failed to to get partial tt-colls %s", reqURL.String())
+				proxy.LogBackendError(resp.Error()).Msgf("failed to to get partial tt-colls %s", reqURL.String())
 				respondErr(
 					fmt.Sprintf("failed to get partial tt-colls: %s", resp.Error()),
 					proxy.ErrorStatus(resp.Error()),

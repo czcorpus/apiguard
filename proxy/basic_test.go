@@ -39,6 +39,14 @@ func TestBackendErrorTimeout(t *testing.T) {
 	assert.Equal(t, http.StatusGatewayTimeout, err.Status)
 }
 
+func TestBackendErrorCanceled(t *testing.T) {
+	err := NewBackendError(&url.Error{Op: "Get", URL: "http://foo", Err: context.Canceled})
+	assert.Equal(t, StatusClientClosedRequest, err.Status)
+	assert.True(t, IsCanceled(err))
+	assert.True(t, IsCanceled(fmt.Errorf("failed to proxy request: %w", err)))
+	assert.False(t, IsCanceled(NewBackendError(errors.New("connection refused"))))
+}
+
 func TestErrorStatus(t *testing.T) {
 	bErr := NewBackendError(errors.New("connection refused"))
 	assert.Equal(t, http.StatusBadGateway, ErrorStatus(bErr))
@@ -53,7 +61,7 @@ func TestRequestToUnavailableBackend(t *testing.T) {
 		BackendURL: backendURL,
 		client:     &http.Client{Timeout: time.Second},
 	}
-	resp := p.Request("/foo", url.Values{}, http.MethodGet, http.Header{}, nil)
+	resp := p.Request(context.Background(), "/foo", url.Values{}, http.MethodGet, http.Header{}, nil)
 	assert.Error(t, resp.Error())
 	assert.Equal(t, http.StatusBadGateway, resp.GetStatusCode())
 	assert.Equal(t, http.StatusBadGateway, ErrorStatus(resp.Error()))

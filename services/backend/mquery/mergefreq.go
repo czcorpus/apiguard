@@ -199,7 +199,7 @@ func (mp *MQueryProxy) MergeFreqs(ctx *gin.Context) {
 			resp := mp.HandleRequest(&req, reqProps, false)
 
 			if resp.Error() != nil {
-				log.Error().Err(resp.Error()).Msgf("failed to to get partial freqs %s", ctx.Request.URL.Path)
+				proxy.LogBackendError(resp.Error()).Msgf("failed to to get partial freqs %s", ctx.Request.URL.Path)
 				respondErr(
 					fmt.Sprintf("failed to get partial freqs: %s", resp.Error()),
 					proxy.ErrorStatus(resp.Error()),

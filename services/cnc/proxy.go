@@ -18,6 +18,7 @@
 package cnc
 
 import (
+	"context"
 	"fmt"
 	"io"
 	"net/http"
@@ -126,6 +127,7 @@ func (kp *Proxy) CountRequest(ctx *gin.Context, created time.Time, serviceKey st
 }
 
 func (kp *Proxy) ProxyRequest(
+	ctx context.Context,
 	path string,
 	args url.Values,
 	method string,
@@ -133,6 +135,7 @@ func (kp *Proxy) ProxyRequest(
 	rbody io.Reader,
 ) *proxy.BackendProxiedResponse {
 	return kp.apiProxy.Request(
+		ctx,
 		path,
 		args,
 		method,
@@ -248,7 +251,7 @@ func (kp *Proxy) AnyPath(ctx *gin.Context) {
 		IsCached: cached,
 	})
 	if serviceResp.Error() != nil {
-		log.Error().Err(serviceResp.Error()).Msgf("failed to proxy request %s", ctx.Request.URL.Path)
+		proxy.LogBackendError(serviceResp.Error()).Msgf("failed to proxy request %s", ctx.Request.URL.Path)
 
 		proxy.WriteError(
 			ctx,

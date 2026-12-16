@@ -321,7 +321,7 @@ func (tp *TreqProxy) WithExamples(ctx *gin.Context) {
 		IsCached: cached,
 	})
 	if resp.Error() != nil {
-		log.Error().Err(resp.Error()).Msgf("failed to proxy request %s", ctx.Request.URL.Path)
+		proxy.LogBackendError(resp.Error()).Msgf("failed to proxy request %s", ctx.Request.URL.Path)
 		http.Error(
 			ctx.Writer,
 			fmt.Sprintf("failed to proxy request: %s", resp.Error()),

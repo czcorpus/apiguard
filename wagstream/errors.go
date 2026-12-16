@@ -22,6 +22,8 @@ import (
 	"strings"
 
 	"github.com/bytedance/sonic"
+	"github.com/czcorpus/apiguard/proxy"
+	"github.com/rs/zerolog"
 	"github.com/rs/zerolog/log"
 )
 
@@ -54,6 +56,16 @@ func (se streamingError) toJSON() []byte {
 		return []byte(`{"error": "failed to marshal streaming error", "code": 500}`)
 	}
 	return ans
+}
+
+// logEvent creates a log event for the error. Requests cancelled by the client
+// (e.g. a user left the page) are not real errors so they are logged on
+// the debug level only.
+func (se streamingError) logEvent() *zerolog.Event {
+	if se.Code == proxy.StatusClientClosedRequest {
+		return log.Debug()
+	}
+	return log.Error()
 }
 
 func isErrorStatus(status int) bool {

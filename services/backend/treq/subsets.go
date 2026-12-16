@@ -186,6 +186,7 @@ func (tp *TreqProxy) Subsets(ctx *gin.Context) {
 			req.Method = "GET"
 			req.Body = io.NopCloser(strings.NewReader(""))
 			serviceResp := tp.ProxyRequest(
+				ctx.Request.Context(),
 				"/",
 				reqArgs.ToQuery(),
 				req.Method,
@@ -193,7 +194,7 @@ func (tp *TreqProxy) Subsets(ctx *gin.Context) {
 				req.Body,
 			)
 			if serviceResp.Error() != nil {
-				log.Error().Err(serviceResp.Error()).Msgf("failed to proxy request %s", ctx.Request.URL.Path)
+				proxy.LogBackendError(serviceResp.Error()).Msgf("failed to proxy request %s", ctx.Request.URL.Path)
 				respondErr(
 					fmt.Sprintf("failed to proxy request: %s", serviceResp.Error()),
 					proxy.ErrorStatus(serviceResp.Error()),

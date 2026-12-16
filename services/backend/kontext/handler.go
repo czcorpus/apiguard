@@ -171,7 +171,7 @@ func (kp *KonTextProxy) QuerySubmitAndView(ctx *gin.Context) {
 		IsCached: cached,
 	})
 	if serviceResp.Error() != nil {
-		log.Error().Err(serviceResp.Error()).Msgf("failed to proxy query_submit %s", ctx.Request.URL.Path)
+		proxy.LogBackendError(serviceResp.Error()).Msgf("failed to proxy query_submit %s", ctx.Request.URL.Path)
 		http.Error(
 			ctx.Writer,
 			fmt.Sprintf("failed to proxy query_submit: %s", serviceResp.Error()),

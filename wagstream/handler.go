@@ -128,6 +128,13 @@ func (actions *Actions) StartStream(ctx *gin.Context) {
 
 	actions.setStreamHeaders(ctx)
 
+	// Internal (backend) requests are bound to the client's request so once
+	// the client disconnects (e.g. the user leaves the page), the requests
+	// are cancelled and backends do not process data nobody waits for.
+	// Note: we cannot use ctx.Done() as gin.Context provides the request
+	// context only with engine.ContextWithFallback enabled.
+	reqCtx := ctx.Request.Context()
+
 	responseCh := make(chan any, len(args.Requests)*2)
 	var wg sync.WaitGroup
 
@@ -157,7 +164,22 @@ func (actions *Actions) StartStream(ctx *gin.Context) {
 				bodyReader = bodyBuff
 			}
 			log.Debug().Str("url", rd.URL).Str("method", rd.Method).Msg("registering wstream backend request")
-			req, _ := http.NewRequest(rd.Method, rd.URL, bodyReader)
+			req, err := http.NewRequestWithContext(reqCtx, rd.Method, rd.URL, bodyReader)
+			if err != nil {
+				log.Error().Err(err).Str("url", rd.URL).Msg("failed to create wstream backend request")
+				responseCh <- &StreamingReadyResp{
+					TileID:   tiles[0].TileID,
+					QueryIdx: tiles[0].QueryIdx,
+					Source:   rd.URL,
+					Data: streamingError{
+						Error: fmt.Sprintf("failed to create backend request: %s", err),
+						Code:  http.StatusInternalServerError,
+					}.toJSON(),
+					Status: http.StatusInternalServerError,
+				}
+				wg.Done()
+				return
+			}
 			req.RemoteAddr = ctx.RemoteIP()
 			req.Header.Add("content-type", rd.ContentType)
 			if actions.conf.APIReporting.HeaderName != "" && args.apiReportingKey != "" {
@@ -210,7 +232,7 @@ func (actions *Actions) StartStream(ctx *gin.Context) {
 					// errors are always passed as JSON (no matter what
 					// the original format or required encoding is)
 					sErr := normalizeErrorResponse(apiWriter.StatusCode(), apiWriter.GetRawBytes())
-					log.Error().
+					sErr.logEvent().
 						Str("url", rd.URL).
 						Int("status", sErr.Code).
 						Str("error", sErr.Error).
@@ -293,7 +315,7 @@ func (actions *Actions) StartStream(ctx *gin.Context) {
 					}
 					failedESTiles[tileIdent] = true
 					sErr := normalizeErrorResponse(tResponse.Status, tResponse.Data)
-					log.Error().
+					sErr.logEvent().
 						Int("tileId", tResponse.TileID).
 						Int("status", sErr.Code).
 						Str("error", sErr.Error).
@@ -316,7 +338,7 @@ func (actions *Actions) StartStream(ctx *gin.Context) {
 				ctx.Writer.Flush()
 
 			}
-		case <-ctx.Done():
+		case <-reqCtx.Done():
 			ctx.String(
 				http.StatusOK,
 				"event: close\ndata: \n\n",

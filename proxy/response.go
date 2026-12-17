@@ -74,6 +74,41 @@ func isCacheableStatusCode(code int) bool {
 	return 200 <= code && code < 300
 }
 
+// sseEventHasError tests whether a single SSE event (its lines) carries
+// an error in its JSON data (`{"error": ...}`). Some backends (e.g. MQuery)
+// report errors of an already opened stream this way, with the HTTP
+// status 200, so such a response must not be cached.
+func sseEventHasError(eventLines []string) bool {
+	var data strings.Builder
+	for _, line := range eventLines {
+		if v, ok := strings.CutPrefix(line, "data:"); ok {
+			data.WriteString(strings.TrimPrefix(v, " "))
+		}
+	}
+	trimmed := strings.TrimSpace(data.String())
+	if !strings.HasPrefix(trimmed, "{") {
+		return false
+	}
+	var payload struct {
+		Error any `json:"error"`
+	}
+	if err := json.Unmarshal([]byte(trimmed), &payload); err != nil {
+		return false
+	}
+	switch tErr := payload.Error.(type) {
+	case nil:
+		return false
+	case string:
+		return tErr != ""
+	case bool:
+		return tErr
+	case map[string]any:
+		return len(tErr) > 0
+	default:
+		return true
+	}
+}
+
 // -------
 
 // CachedResponse handles response delivery using pre-cached data from storage.
@@ -178,10 +213,12 @@ func (ncw *ThroughCacheResponse) writeSSEResponse(w http.ResponseWriter) {
 	scanner := bufio.NewScanner(ncw.boundResp.GetBodyReader())
 	var eventChunk []string
 	toCache := new(bytes.Buffer)
+	hasError := false
 	for scanner.Scan() {
 		line := scanner.Text()
 		if line == "" {
 			if len(eventChunk) > 0 {
+				hasError = hasError || sseEventHasError(eventChunk)
 				completeEvent := strings.Join(eventChunk, "\n") + "\n\n"
 				tmp := []byte(completeEvent)
 				toCache.Write(tmp)
@@ -194,10 +231,20 @@ func (ncw *ThroughCacheResponse) writeSSEResponse(w http.ResponseWriter) {
 		}
 	}
 	if len(eventChunk) > 0 {
+		hasError = hasError || sseEventHasError(eventChunk)
 		completeEvent := strings.Join(eventChunk, "\n") + "\n\n"
 		tmp := []byte(completeEvent)
 		toCache.Write(tmp)
 		w.Write(tmp)
+	}
+	if err := scanner.Err(); err != nil {
+		// an incomplete stream must not be cached
+		log.Debug().Err(err).Msg("failed to read the whole backend data stream")
+		return
+	}
+	if hasError {
+		log.Debug().Msg("backend data stream contains an error, not caching")
+		return
 	}
 	if isCacheableStatusCode(ncw.boundResp.GetStatusCode()) {
 		ncw.cache.Set(

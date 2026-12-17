@@ -168,6 +168,7 @@ func (kp *Proxy) HandleRequest(
 	}
 	respHandler.HandleCacheMiss(func() proxy.BackendResponse {
 		resp := kp.apiProxy.Request(
+			req.Context(),
 			// TODO use some path builder here
 			path.Join("/", req.URL.Path[len(kp.rConf.ServicePath):]),
 			req.URL.Query(),
@@ -197,6 +198,7 @@ func (kp *Proxy) MakeStreamRequest(
 	)
 	resp.HandleCacheMiss(func() proxy.BackendResponse {
 		return kp.apiProxy.Request(
+			req.Context(),
 			// TODO use some path builder here
 			path.Join("/", req.URL.Path[len(kp.rConf.ServicePath):]),
 			req.URL.Query(),
@@ -240,6 +242,7 @@ func (kp *Proxy) MakeCacheablePOSTRequest(
 	)
 	resp.HandleCacheMiss(func() proxy.BackendResponse {
 		backendResp := kp.apiProxy.Request(
+			req.Context(),
 			// TODO use some path builder here
 			path.Join("/", req.URL.Path[len(kp.rConf.ServicePath):]),
 			req.URL.Query(),

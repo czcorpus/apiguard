@@ -18,8 +18,11 @@
 package proxy
 
 import (
+	"context"
+	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/url"
 	"time"
@@ -86,7 +89,70 @@ func (proxy *CoreProxy) transformRedirect(headers http.Header) error {
 	return nil
 }
 
+// BackendError represents a failure to communicate with a backend
+// (e.g. the backend is down or it does not respond in time). It carries
+// a proper HTTP status for a gateway (502 or 504).
+type BackendError struct {
+	Err    error
+	Status int
+}
+
+func (e *BackendError) Error() string {
+	return e.Err.Error()
+}
+
+func (e *BackendError) Unwrap() error {
+	return e.Err
+}
+
+// StatusClientClosedRequest is a non-standard status (introduced by nginx)
+// for requests cancelled because the client closed the connection.
+const StatusClientClosedRequest = 499
+
+// IsCanceled tests whether the error was caused by a cancelled request
+// (typically because the client closed the connection).
+func IsCanceled(err error) bool {
+	return errors.Is(err, context.Canceled)
+}
+
+// LogBackendError creates a log event for an error of a backend request.
+// Requests cancelled by the client are not real errors (e.g. a user
+// just left the page) so they are logged on the debug level only.
+func LogBackendError(err error) *zerolog.Event {
+	if IsCanceled(err) {
+		return log.Debug().Err(err)
+	}
+	return log.Error().Err(err)
+}
+
+// NewBackendError wraps an error of a failed backend request (i.e. no HTTP
+// response obtained) and sets a proper HTTP status for it.
+func NewBackendError(err error) *BackendError {
+	var netErr net.Error
+	if IsCanceled(err) {
+		return &BackendError{Err: err, Status: StatusClientClosedRequest}
+	}
+	if errors.Is(err, context.DeadlineExceeded) || (errors.As(err, &netErr) && netErr.Timeout()) {
+		return &BackendError{Err: err, Status: http.StatusGatewayTimeout}
+	}
+	return &BackendError{Err: err, Status: http.StatusBadGateway}
+}
+
+// ErrorStatus provides a proper HTTP status for an error returned while
+// proxying a request. For errors caused by an unavailable backend,
+// it returns 502 (or 504 for timeouts), for any other error 500.
+func ErrorStatus(err error) int {
+	var bErr *BackendError
+	if errors.As(err, &bErr) {
+		return bErr.Status
+	}
+	return http.StatusInternalServerError
+}
+
+// Request sends a request to the backend. Once the ctx is cancelled
+// (e.g. the client disconnected), the backend request is cancelled too.
 func (proxy *CoreProxy) Request(
+	ctx context.Context,
 	urlPath string,
 	args url.Values,
 	method string,
@@ -96,7 +162,7 @@ func (proxy *CoreProxy) Request(
 
 	targetURL := proxy.BackendURL.JoinPath(urlPath)
 	targetURL.RawQuery = args.Encode()
-	req, err := http.NewRequest(method, targetURL.String(), rbody)
+	req, err := http.NewRequestWithContext(ctx, method, targetURL.String(), rbody)
 	if err != nil {
 		return &BackendProxiedResponse{
 			BodyReader: EmptyReadCloser{},
@@ -108,11 +174,12 @@ func (proxy *CoreProxy) Request(
 	req.Header = headers
 	resp, err := proxy.client.Do(req)
 	if err != nil {
+		bErr := NewBackendError(err)
 		return &BackendProxiedResponse{
 			BodyReader: EmptyReadCloser{},
 			Headers:    http.Header{},
-			StatusCode: http.StatusInternalServerError,
-			Err:        err,
+			StatusCode: bErr.Status,
+			Err:        bErr,
 		}
 	}
 	log.Debug().
@@ -131,7 +198,11 @@ func (proxy *CoreProxy) Request(
 	}
 }
 
+// RequestStream sends a request to the backend expecting a streamed
+// response. Once the ctx is cancelled (e.g. the client disconnected),
+// the backend request is cancelled too.
 func (proxy *CoreProxy) RequestStream(
+	ctx context.Context,
 	urlPath string,
 	args url.Values,
 	method string,
@@ -141,7 +212,7 @@ func (proxy *CoreProxy) RequestStream(
 
 	targetURL := proxy.BackendURL.JoinPath(urlPath)
 	targetURL.RawQuery = args.Encode()
-	req, err := http.NewRequest(method, targetURL.String(), rbody)
+	req, err := http.NewRequestWithContext(ctx, method, targetURL.String(), rbody)
 	if err != nil {
 		return &BackendProxiedStreamResponse{
 			BodyReader: EmptyReadCloser{},
@@ -153,11 +224,12 @@ func (proxy *CoreProxy) RequestStream(
 	req.Header = headers
 	resp, err := proxy.client.Do(req)
 	if err != nil {
+		bErr := NewBackendError(err)
 		return &BackendProxiedStreamResponse{
 			BodyReader: EmptyReadCloser{},
 			Headers:    http.Header{},
-			StatusCode: http.StatusInternalServerError,
-			Err:        err,
+			StatusCode: bErr.Status,
+			Err:        bErr,
 		}
 	}
 	log.Debug().

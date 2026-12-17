@@ -19,6 +19,7 @@ package mquery
 import (
 	"bufio"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -29,6 +30,7 @@ import (
 	"github.com/bytedance/sonic"
 	"github.com/czcorpus/apiguard/common"
 	"github.com/czcorpus/apiguard/guard"
+	"github.com/czcorpus/apiguard/proxy"
 	"github.com/czcorpus/apiguard/reporting"
 	"github.com/czcorpus/cnc-gokit/uniresp"
 	"github.com/gin-gonic/gin"
@@ -144,20 +146,53 @@ func (mp *MQueryProxy) fetchCorpusYearStream(
 	flushChunk()
 }
 
+// statusError is an error with an HTTP status (typically the one
+// a backend responded with) so it can be passed to the client.
+type statusError struct {
+	msg    string
+	status int
+}
+
+func (e *statusError) Error() string {
+	return e.msg
+}
+
+func isErrorStatus(status int) bool {
+	return status < 200 || status >= 300
+}
+
+// errorStatus provides an HTTP status for an error of a backend request:
+// the status of a backend error response, 502/504 for an unavailable
+// backend (see proxy.ErrorStatus) and 500 for any other error.
+func errorStatus(err error) int {
+	var sErr *statusError
+	if errors.As(err, &sErr) {
+		return sErr.status
+	}
+	return proxy.ErrorStatus(err)
+}
+
 // backendErrorFromBody extracts an error message from a non-streamed
-// backend error response (e.g. `{"code":422,"error":"..."}`).
+// backend error response (e.g. `{"code":422,"error":"..."}`). The returned
+// error keeps the status of the response (see errorStatus).
 func backendErrorFromBody(body io.Reader, status int) error {
 	rawBody, err := io.ReadAll(io.LimitReader(body, 64*1024))
 	if err != nil {
-		return fmt.Errorf("backend responded with status %d (failed to read body: %w)", status, err)
+		return &statusError{
+			msg:    fmt.Sprintf("backend responded with status %d (failed to read body: %s)", status, err),
+			status: status,
+		}
 	}
 	var errResp struct {
 		Error string `json:"error"`
 	}
 	if err := sonic.Unmarshal(rawBody, &errResp); err != nil || errResp.Error == "" {
-		return fmt.Errorf("backend responded with status %d", status)
+		return &statusError{
+			msg:    fmt.Sprintf("backend responded with status %d", status),
+			status: status,
+		}
 	}
-	return fmt.Errorf("%s", errResp.Error)
+	return &statusError{msg: errResp.Error, status: status}
 }
 
 func (mp *MQueryProxy) MergeFreqsByYearStreamed(ctx *gin.Context) {
@@ -294,6 +329,7 @@ func (mp *MQueryProxy) mergeTimeDistStreamed(ctx *gin.Context, useMostFreqLemma 
 		part := parts[ev.corpusIdx]
 		if ev.err != nil {
 			part.Error = ev.err.Error()
+			part.Code = errorStatus(ev.err)
 
 		} else {
 			eventData := extractSSEEventData(ev.data)
@@ -307,21 +343,29 @@ func (mp *MQueryProxy) mergeTimeDistStreamed(ctx *gin.Context, useMostFreqLemma 
 					Str("rawFrame", string(ev.data)).
 					Msg("failed to parse upstream freqs-by-year-streamed event")
 				part.Error = fmt.Sprintf("failed to parse upstream event: %s", err)
+				part.Code = http.StatusInternalServerError
 
 			} else if payload.Error != "" {
+				// mquery reports errors of an already opened stream
+				// without a status so we consider them internal errors
+				// of the backend
 				part.Error = payload.Error
+				part.Code = http.StatusInternalServerError
 
 			} else {
 				part.ChunkNum = payload.ChunkNum
 				part.TotalChunks = payload.TotalChunks
 				part.Entries = payload.Entries
 				part.Error = ""
+				part.Code = 0
 			}
 		}
 
+		errMsg, errCode := parts.firstError()
 		jsonData, err := sonic.Marshal(mergedYearStreamResponse{
 			Parts: parts,
-			Error: parts.firstError(),
+			Error: errMsg,
+			Code:  errCode,
 		})
 		if err != nil {
 			log.Error().Err(err).Msg("failed to prepare merged EventSource data")

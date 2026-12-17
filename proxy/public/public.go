@@ -256,6 +256,7 @@ func (prox *Proxy) AnyPath(ctx *gin.Context) {
 	respHandler.HandleCacheMiss(func() proxy.BackendResponse {
 		internalPath := strings.TrimPrefix(path, prox.servicePath)
 		bResp := prox.basicProxy.Request(
+			ctx.Request.Context(),
 			internalPath,
 			ctx.Request.URL.Query(),
 			ctx.Request.Method,

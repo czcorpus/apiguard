@@ -64,7 +64,3 @@ type RawStreamingReadyResp struct {
 type PingResp struct {
 	TS time.Time
 }
-
-type streamingError struct {
-	Error string `json:"error"`
-}

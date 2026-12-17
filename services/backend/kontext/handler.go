@@ -30,6 +30,7 @@ import (
 	"github.com/czcorpus/apiguard/common"
 	"github.com/czcorpus/apiguard/globctx"
 	"github.com/czcorpus/apiguard/guard"
+	"github.com/czcorpus/apiguard/proxy"
 	"github.com/czcorpus/apiguard/reporting"
 	"github.com/czcorpus/apiguard/services/cnc"
 
@@ -170,11 +171,11 @@ func (kp *KonTextProxy) QuerySubmitAndView(ctx *gin.Context) {
 		IsCached: cached,
 	})
 	if serviceResp.Error() != nil {
-		log.Error().Err(serviceResp.Error()).Msgf("failed to proxy query_submit %s", ctx.Request.URL.Path)
+		proxy.LogBackendError(serviceResp.Error()).Msgf("failed to proxy query_submit %s", ctx.Request.URL.Path)
 		http.Error(
 			ctx.Writer,
 			fmt.Sprintf("failed to proxy query_submit: %s", serviceResp.Error()),
-			http.StatusInternalServerError,
+			proxy.ErrorStatus(serviceResp.Error()),
 		)
 		return
 	}

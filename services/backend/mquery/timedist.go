@@ -28,7 +28,6 @@ import (
 
 	"github.com/czcorpus/apiguard/common"
 	"github.com/czcorpus/apiguard/guard"
-	"github.com/czcorpus/apiguard/proxy"
 	"github.com/czcorpus/apiguard/reporting"
 
 	"github.com/bytedance/sonic"
@@ -188,6 +187,12 @@ func (mp *MQueryProxy) mostFreqLemmaQuery(
 	if err != nil {
 		return "", fmt.Errorf("failed to get lemma freqs for corpus %s: %w", corpusID, err)
 	}
+	if status := serviceResp.Response().GetStatusCode(); isErrorStatus(status) {
+		return "", fmt.Errorf(
+			"failed to get lemma freqs for corpus %s: %w",
+			corpusID, backendErrorFromBody(bytes.NewReader(respBody), status),
+		)
+	}
 	if err := sonic.Unmarshal(respBody, &lemmaData); err != nil {
 		return "", fmt.Errorf("failed to decode lemma freqs for corpus %s: %w", corpusID, err)
 	}
@@ -264,7 +269,7 @@ func (mp *MQueryProxy) TimeDistAltWord(ctx *gin.Context) {
 	q, err := mp.mostFreqLemmaQuery(ctx.Request, reqProps, corpusID, ctx.Query("q"))
 	if err != nil {
 		uniresp.RespondWithErrorJSON(
-			ctx, fmt.Errorf("failed to process: %w", err), proxy.ErrorStatus(err))
+			ctx, fmt.Errorf("failed to process: %w", err), errorStatus(err))
 		return
 	}
 
@@ -372,23 +377,32 @@ type yearStreamPart struct {
 	TotalChunks int                  `json:"totalChunks,omitempty"`
 	Entries     *partialFreqResponse `json:"entries,omitempty"`
 	Error       string               `json:"error,omitempty"`
+
+	// Code is an HTTP status of the error (if any)
+	Code int `json:"code,omitempty"`
 }
 
 type mergedParts []*yearStreamPart
 
-func (mp mergedParts) firstError() string {
+// firstError returns the first error of the parts along
+// with its HTTP status
+func (mp mergedParts) firstError() (string, int) {
 	for _, v := range mp {
 		if v.Error != "" {
-			return v.Error
+			return v.Error, v.Code
 		}
 	}
-	return ""
+	return "", 0
 }
 
 // mergedYearStreamResponse is re-sent (with growing/updated Parts) every time
 // any single corpus stream produces a new chunk.
 type mergedYearStreamResponse struct {
-	Error string      `json:"error"`
+	Error string `json:"error"`
+
+	// Code is an HTTP status of the error (if any) so the client
+	// can tell e.g. an unavailable backend from an invalid query
+	Code  int         `json:"code,omitempty"`
 	Parts mergedParts `json:"parts"`
 }
 

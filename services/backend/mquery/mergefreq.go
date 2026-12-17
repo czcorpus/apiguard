@@ -215,6 +215,18 @@ func (mp *MQueryProxy) MergeFreqs(ctx *gin.Context) {
 				)
 				return
 			}
+			// an error response of the backend (e.g. an invalid query
+			// or a failed worker) is passed with its original status
+			// so the client can tell it from errors of APIGuard itself
+			if status := resp.Response().GetStatusCode(); isErrorStatus(status) {
+				bErr := backendErrorFromBody(bytes.NewReader(body), status)
+				log.Error().
+					Err(bErr).
+					Int("status", status).
+					Msgf("failed to get partial freqs %s", ctx.Request.URL.Path)
+				respondErr(fmt.Sprintf("failed to get partial freqs: %s", bErr), status)
+				return
+			}
 			var freqPart partialFreqResponse
 			if err := sonic.Unmarshal(body, &freqPart); err != nil {
 				respondErr(

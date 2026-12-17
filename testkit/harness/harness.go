@@ -62,6 +62,14 @@ const (
 	// in this directory (one file per test)
 	EnvKeepLogs = "APIGUARD_E2E_LOGS"
 
+	// SessionCookieName is the CNC session cookie name configured
+	// in the tested APIGuard (cncAuth.sessionCookieName)
+	SessionCookieName = "cnc_toolbar_sid"
+
+	// SessionCookieValue is a session cookie value sent by default
+	// (with no CNC database configured, any value is accepted)
+	SessionCookieValue = "e2e-test-session"
+
 	dfltStartTimeout = 20 * time.Second
 	logTailOnFailure = 80
 )
@@ -91,14 +99,41 @@ type Service struct {
 // backend URL. Packages testing other service types (e.g. apiguard-ext)
 // can add their own entries.
 var ServiceDefaults = map[string]map[string]any{
-	"mquery": {
+	"mquery":     cncServiceDefaults("none"),
+	"frodo":      cncServiceDefaults("none"),
+	"gramatikat": cncServiceDefaults("none"),
+	"kontext":    cncServiceDefaults("none"),
+	"kwords":     cncServiceDefaults("none"),
+	"scollex":    cncServiceDefaults("none"),
+	"wss":        cncServiceDefaults("none"),
+	// treq uses the "cncauth" guard which requires a CNC session cookie
+	// (see SessionCookieName)
+	"treq":     cncServiceDefaults("cnc"),
+	"hex":      publicServiceDefaults(),
+	"gunstick": publicServiceDefaults(),
+}
+
+func cncServiceDefaults(sessionValType string) map[string]any {
+	return map[string]any{
 		"backendUrl":          "{{backend}}",
 		"frontendUrl":         "{{backend}}",
-		"sessionValType":      "none",
+		"sessionValType":      sessionValType,
 		"guardType":           "dflt",
 		"reqTimeoutSecs":      3,
 		"idleConnTimeoutSecs": 10,
-	},
+	}
+}
+
+// publicServiceDefaults is for services proxied as "public" APIs
+// (see proxy/public)
+func publicServiceDefaults() map[string]any {
+	return map[string]any{
+		"backendUrl":          "{{backend}}",
+		"frontendUrl":         "{{backend}}",
+		"sessionValType":      "none",
+		"reqTimeoutSecs":      3,
+		"idleConnTimeoutSecs": 10,
+	}
 }
 
 // Options configures the tested APIGuard instance
@@ -112,6 +147,12 @@ type Options struct {
 
 	// Binary overrides the binary built by RunMain
 	Binary string
+
+	// NoSessionCookie disables sending the CNC session cookie
+	// (see SessionCookieName). Note: without the cookie, services
+	// using the "cncauth" guard (e.g. treq) try to log in to the real
+	// CNC portal.
+	NoSessionCookie bool
 
 	StartTimeout time.Duration
 }
@@ -135,6 +176,9 @@ type Instance struct {
 	Dir string
 
 	LogPath string
+
+	// Cookies are sent with all the requests made by the instance's clients
+	Cookies []*http.Cookie
 
 	cmd     *exec.Cmd
 	exited  chan struct{}
@@ -202,6 +246,9 @@ func baseConf(dir string, port int, mode Mode) map[string]any {
 		},
 		"monitoring": map[string]any{
 			"statusDataDir": filepath.Join(dir, "status"),
+		},
+		"cncAuth": map[string]any{
+			"sessionCookieName": SessionCookieName,
 		},
 	}
 }
@@ -285,6 +332,9 @@ func Start(t testing.TB, opts Options) *Instance {
 		Dir:        dir,
 		LogPath:    filepath.Join(dir, "apiguard.log"),
 		exited:     make(chan struct{}),
+	}
+	if !opts.NoSessionCookie {
+		inst.Cookies = []*http.Cookie{{Name: SessionCookieName, Value: SessionCookieValue}}
 	}
 
 	conf := baseConf(dir, port, opts.Mode)
@@ -477,6 +527,9 @@ func (inst *Instance) Do(t testing.TB, method, path string, body string, headers
 	}
 	for i := 0; i+1 < len(headers); i += 2 {
 		req.Header.Set(headers[i], headers[i+1])
+	}
+	for _, c := range inst.Cookies {
+		req.AddCookie(c)
 	}
 	client := &http.Client{Timeout: 30 * time.Second}
 	resp, err := client.Do(req)

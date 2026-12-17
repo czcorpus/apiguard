@@ -88,11 +88,26 @@ other.
 | `ag.LogContains`, `ag.WaitForLog` | Assertions on the APIGuard log. |
 | `ag.DeadURL` | A URL nobody listens on, for an unavailable backend. |
 
-Service configuration defaults live in `harness.ServiceDefaults`. A test
-can override any value with `Service.Conf`, for example
-`{"backendUrl": "http://127.0.0.1:1"}` or `limits`. Packages built on
-APIGuard, such as apiguard-ext, can add their own service types to this
-map and pass their binary to `harness.RunMain`.
+Service configuration defaults live in `harness.ServiceDefaults` (all
+service types of APIGuard). A test can override any value with
+`Service.Conf`, for example `{"backendUrl": "http://127.0.0.1:1"}` or
+`limits`. Packages built on APIGuard, such as apiguard-ext, can add their
+own service types to this map and pass their binary to
+`harness.RunMain`.
+
+More services can run in one instance: the service at index `i` of
+`Options.Services` gets the path `/service/<i>/<type>`, and all of them
+use the same fake backend. Use path rules to tell them apart (e.g. treq
+with examples from mquery, see `e2e/treq_test.go`).
+
+The clients of an instance send the CNC session cookie
+(`harness.SessionCookieName`). Services with the `cncauth` guard (treq)
+need it: without the cookie, they try to log in to the real CNC portal.
+`Options.NoSessionCookie` turns it off.
+
+Note that APIGuard caches successful responses. Cases in one instance
+should use different queries, or a case gets the cached response of
+another one.
 
 ## The fake backend
 
@@ -143,8 +158,16 @@ Control API (`/_control/...`):
 | `DELETE` | `requests` | Clear the recorded requests. |
 | `POST` | `reset` | Remove rules and records, and restore the default action. |
 
-## Covered scenarios (phase 1)
+## Covered scenarios
 
+- **All services (`TestServicesMatrix`):** mquery, frodo, gramatikat,
+  kontext, kwords, scollex, wss, treq, hex and gunstick, in the proxy and
+  the streaming mode: success, passing the backend status (400–503),
+  errors not cached, connection reset (502), timeout (504), unavailable
+  backend (502), and in streaming mode a client disconnect cancelling the
+  backend request. A new service gets this coverage by adding a line to
+  `matrixServices` in `e2e/services_test.go`.
+- **Preflight:** answered by APIGuard (204) for mquery, frodo and kontext.
 - **MQuery, proxy mode:** success, passing the backend status
   (400–503), unavailable backend (502), connection reset (502), timeout
   (504), the error format depending on `Content-Type`, a truncated
@@ -159,5 +182,23 @@ Control API (`/_control/...`):
   a stream broken midway.
 - **merge-freqs-by-year-streamed:** merging, the status of a failed
   corpus (backend error, error in an opened stream, connection reset).
+- **speeches:** concordance → token-context, no lines (404), invalid
+  arguments, status of both requests, an error in a 200 response.
+- **time-dist-word, merge-time-dist-word:** the most frequent lemma used
+  for the stream, status of the lemma query and of the stream.
+- **multi-colloc-extended:** source order and fallback, failing and
+  empty sources, invalid body.
+- **treq subsets, with-examples:** merging subsets, examples from mquery
+  through APIGuard, backend status, resets, timeouts, empty results.
+- **wss collocations-tt:** merging text types, caching, part status,
+  errors not cached, resets, timeouts, invalid body.
+- **kontext query_submit:** submit → view (proxy mode with
+  `useSimplifiedConcReq`, streaming mode), status of both requests.
+- **gramatikat lemma-profile:** merging both parts, status of each part,
+  errors not cached, resets, timeouts.
+- **hex:** the "not found" redirect, a page without data.
 - **wagstream:** unknown stream, invalid request, empty URL, base64,
   client disconnect cancelling backend requests, rate limiting (429).
+
+Failing scenarios document problems found in APIGuard that are not
+fixed yet: the test states the expected behaviour.

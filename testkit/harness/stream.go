@@ -170,6 +170,9 @@ func (inst *Instance) ReadStream(ctx context.Context, streamID string) *StreamRe
 		ans.Err = err
 		return ans
 	}
+	for _, c := range inst.Cookies {
+		req.AddCookie(c)
+	}
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
 		ans.Err = err

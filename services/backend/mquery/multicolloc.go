@@ -65,6 +65,7 @@ type CollExtArgs struct {
 	MinCollFreq     int    `json:"minCollFreq"`
 	MaxItems        int    `json:"maxItems"`
 	ExamplesPerColl int    `json:"examplesPerColl"`
+	ContextWidth    int    `json:"contextWidth"`
 	Event           string `json:"event"`
 	MinItems        int    `json:"minItems"`
 }
@@ -85,9 +86,6 @@ func (a CollExtArgs) ToQuery(event string) string {
 	if a.Measure != "" {
 		params.Set("measure", a.Measure)
 	}
-	if a.Measure != "" {
-		params.Set("measure", a.Measure)
-	}
 	params.Set("srchLeft", strconv.Itoa(a.SrchLeft))
 	params.Set("srchRight", strconv.Itoa(a.SrchRight))
 	if a.SrchAttr != "" {
@@ -101,6 +99,9 @@ func (a CollExtArgs) ToQuery(event string) string {
 	}
 	if a.ExamplesPerColl > 0 {
 		params.Set("examplesPerColl", strconv.Itoa(a.ExamplesPerColl))
+	}
+	if a.ContextWidth > 0 {
+		params.Set("contextWidth", strconv.Itoa(a.ContextWidth))
 	}
 	if a.MinItems > 0 {
 		params.Set("minItems", strconv.Itoa(a.MinItems))

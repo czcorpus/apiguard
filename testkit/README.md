@@ -17,13 +17,14 @@ simulate their failures.
 make e2e                      # all the scenarios (~15 s)
 make e2e RUN=MQuery           # scenarios matching a regexp (all the MQuery ones)
 make e2e RUN=MQueryMergeFreqs # only merge-freqs
-make e2e FAILED=1             # only failed scenarios (and the summary)
+make e2e V=1                  # all the scenarios, not only the failed ones
 go test -tags e2e -count=1 -v -run 'TestMQueryStream/500' ./e2e   # plain go test
 ```
 
 `make e2e` sends the output of `go test -json` through `cmd/e2ereport`.
-It prints each scenario as soon as it finishes, with its status,
-duration and description:
+It prints each failed scenario as soon as it finishes, with its status,
+duration and description, and a summary at the end. With `V=1`, passed
+and skipped scenarios are printed too:
 
 ```
 PASS TestMQueryMergeFreqsPassesPartStatus (0.11s)  merge-freqs: the status of a failed part reaches the tile

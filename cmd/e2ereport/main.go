@@ -13,10 +13,10 @@
 // limitations under the License.
 
 // Command e2ereport turns `go test -json` output into a readable report:
-// each test is printed once it finishes, with its status, duration and
-// description (see harness.Describe). Output of failed tests is printed
-// below them and a summary follows at the end. With -failed, only
-// failed tests are printed. The exit code is 1 if anything failed.
+// each failed test is printed once it finishes, with its status, duration
+// and description (see harness.Describe) and its output below it. With -v,
+// passed and skipped tests are printed too. A summary follows at the end.
+// The exit code is 1 if anything failed.
 //
 //	go test -tags e2e -count=1 -json ./e2e | go run ./cmd/e2ereport
 package main
@@ -231,13 +231,13 @@ func isTerminal(f *os.File) bool {
 }
 
 func main() {
-	onlyFailed := flag.Bool("failed", false, "print only failed tests (and the summary)")
+	verbose := flag.Bool("v", false, "print all tests, not only the failed ones")
 	noColor := flag.Bool("no-color", false, "disable colors")
 	flag.Parse()
 
 	r := &reporter{
 		out:        os.Stdout,
-		onlyFailed: *onlyFailed,
+		onlyFailed: !*verbose,
 		color:      !*noColor && isTerminal(os.Stdout) && os.Getenv("NO_COLOR") == "",
 		tests:      make(map[string]*testState),
 		pkgOut:     make(map[string][]string),

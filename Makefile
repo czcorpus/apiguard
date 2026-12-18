@@ -23,11 +23,11 @@ rtest:
 	go test -race ./...
 
 # end-to-end tests: a real APIGuard binary against a fake backend
-# (see testkit/README.md); e.g. make e2e RUN=MQuery, make e2e FAILED=1
-# (FAILED=1 prints only failed tests)
+# (see testkit/README.md); e.g. make e2e RUN=MQuery, make e2e V=1
+# (only failed tests are printed by default, V=1 prints all of them)
 e2e:
 	go build -o /tmp/apiguard-e2ereport ./cmd/e2ereport
-	go test -tags e2e -count=1 -json ./e2e/... $(if $(RUN),-run '$(RUN)') | /tmp/apiguard-e2ereport $(if $(FAILED),-failed)
+	go test -tags e2e -count=1 -json ./e2e/... $(if $(RUN),-run '$(RUN)') | /tmp/apiguard-e2ereport $(if $(V),-v)
 
 fakebackend:
 	go build -o fakebackend ./cmd/fakebackend

@@ -66,6 +66,11 @@ const (
 	// in the tested APIGuard (cncAuth.sessionCookieName)
 	SessionCookieName = "cnc_toolbar_sid"
 
+	// PortalLoginPath is the path of the CNC portal login action on
+	// the fake backend (cncAuth.portalLoginUrl), so no test ever
+	// reaches the real portal
+	PortalLoginPath = "/cnc-portal/login"
+
 	// SessionCookieValue is a session cookie value sent by default
 	// (with no CNC database configured, any value is accepted)
 	SessionCookieValue = "e2e-test-session"
@@ -149,9 +154,9 @@ type Options struct {
 	Binary string
 
 	// NoSessionCookie disables sending the CNC session cookie
-	// (see SessionCookieName). Note: without the cookie, services
-	// using the "cncauth" guard (e.g. treq) try to log in to the real
-	// CNC portal.
+	// (see SessionCookieName). Without the cookie, services using
+	// the "cncauth" guard (e.g. treq) log in to the CNC portal
+	// (on the fake backend, see PortalLoginPath).
 	NoSessionCookie bool
 
 	StartTimeout time.Duration
@@ -249,6 +254,7 @@ func baseConf(dir string, port int, mode Mode) map[string]any {
 		},
 		"cncAuth": map[string]any{
 			"sessionCookieName": SessionCookieName,
+			"portalLoginUrl":    "{{backend}}" + PortalLoginPath,
 		},
 	}
 }
@@ -337,7 +343,7 @@ func Start(t testing.TB, opts Options) *Instance {
 		inst.Cookies = []*http.Cookie{{Name: SessionCookieName, Value: SessionCookieValue}}
 	}
 
-	conf := baseConf(dir, port, opts.Mode)
+	conf := replaceBackend(baseConf(dir, port, opts.Mode), fbSrv.URL).(map[string]any)
 	services := make([]map[string]any, len(opts.Services))
 	for i, srv := range opts.Services {
 		services[i] = map[string]any{

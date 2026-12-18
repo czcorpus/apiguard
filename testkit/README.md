@@ -102,8 +102,11 @@ with examples from mquery, see `e2e/treq_test.go`).
 
 The clients of an instance send the CNC session cookie
 (`harness.SessionCookieName`). Services with the `cncauth` guard (treq)
-need it: without the cookie, they try to log in to the real CNC portal.
-`Options.NoSessionCookie` turns it off.
+need it: without the cookie, they log in to the CNC portal with their
+service token. `Options.NoSessionCookie` turns the cookie off.
+
+The CNC portal login (`cncAuth.portalLoginUrl`) points to the fake
+backend (`harness.PortalLoginPath`), so no test reaches the real portal.
 
 Note that APIGuard caches successful responses. Cases in one instance
 should use different queries, or a case gets the cached response of
@@ -197,6 +200,10 @@ Control API (`/_control/...`):
 - **gramatikat lemma-profile:** merging both parts, status of each part,
   errors not cached, resets, timeouts.
 - **hex:** the "not found" redirect, a page without data.
+- **CNC login:** the login action of kontext, mquery, frodo and scollex
+  (cookie mapping, invalid credentials, portal errors, resets, timeouts)
+  and treq reauthentication with the service token (cookie reuse,
+  concurrent requests, subsets, portal errors, retry).
 - **wagstream:** unknown stream, invalid request, empty URL, base64,
   client disconnect cancelling backend requests, rate limiting (429).
 

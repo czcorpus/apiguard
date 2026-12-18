@@ -101,7 +101,7 @@ func create(args services.InitArgs) error {
 			AuthTokenEntry:    cnc.AuthTokenEntry,
 			ServicePath:       fmt.Sprintf("/service/%d/gramatikat", args.SID),
 			ServiceKey:        fmt.Sprintf("%d/gramatikat", args.SID),
-			CNCPortalLoginURL: cnc.PortalLoginURL,
+			CNCPortalLoginURL: args.GlobalConf.CNCAuth.GetPortalLoginURL(),
 			ReadTimeoutSecs:   args.GlobalConf.ServerReadTimeoutSecs,
 			IsStreamingMode:   args.GlobalConf.OperationMode == config.OperationModeStreaming,
 		},

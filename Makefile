@@ -22,4 +22,14 @@ test:
 rtest:
 	go test -race ./...
 
-.PHONY: clean install test
+# end-to-end tests: a real APIGuard binary against a fake backend
+# (see testkit/README.md); e.g. make e2e RUN=MQuery, make e2e FAILED=1
+# (FAILED=1 prints only failed tests)
+e2e:
+	go build -o /tmp/apiguard-e2ereport ./cmd/e2ereport
+	go test -tags e2e -count=1 -json ./e2e/... $(if $(RUN),-run '$(RUN)') | /tmp/apiguard-e2ereport $(if $(FAILED),-failed)
+
+fakebackend:
+	go build -o fakebackend ./cmd/fakebackend
+
+.PHONY: clean install test rtest e2e fakebackend

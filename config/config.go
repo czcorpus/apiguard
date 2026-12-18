@@ -59,8 +59,26 @@ type GeneralServiceConf struct {
 	Conf    json.RawMessage `json:"conf"`
 }
 
+// DfltCNCPortalLoginURL is the CNC portal login action used
+// when cncAuth.portalLoginUrl is not configured
+const DfltCNCPortalLoginURL = "https://www.korpus.cz/login"
+
 type CNCAuthConf struct {
 	SessionCookieName string `json:"sessionCookieName"`
+
+	// PortalLoginURL is the CNC portal login action used by the login
+	// action of CNC services and for reauthentication with a service
+	// token (default: DfltCNCPortalLoginURL)
+	PortalLoginURL string `json:"portalLoginUrl"`
+}
+
+// GetPortalLoginURL returns the configured CNC portal login URL
+// or the default one
+func (c CNCAuthConf) GetPortalLoginURL() string {
+	if c.PortalLoginURL == "" {
+		return DfltCNCPortalLoginURL
+	}
+	return c.PortalLoginURL
 }
 
 type OperationMode string

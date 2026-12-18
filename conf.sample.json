@@ -98,7 +98,8 @@
         "smtpPassword": "********"
     },
     "cncAuth": {
-        "sessionCookieName": "cnc_toolbar_sid"
+        "sessionCookieName": "cnc_toolbar_sid",
+        "portalLoginUrl": "https://www.korpus.cz/login"
     },
     "monitoring": {
         "delayLogCleanupMaxAgeDays": 100,

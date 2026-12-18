@@ -30,7 +30,6 @@ import (
 
 const (
 	AuthTokenEntry = "personal_access_token"
-	PortalLoginURL = "https://www.korpus.cz/login"
 )
 
 type ProxyConf struct {
